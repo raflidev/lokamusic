@@ -23,6 +23,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -42,6 +44,20 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Generate changelog
+        shell: bash
+        run: |
+          PREV_TAG=$(git describe --tags --abbrev=0 --exclude "${{ github.ref_name }}" 2>/dev/null || true)
+          CHANGELOG=$(git log --pretty=format:"- %s" --no-merges "${PREV_TAG}..${{ github.ref_name }}")
+          if [ -z "$CHANGELOG" ]; then
+            CHANGELOG="See the assets below to download this version of lokamusic."
+          fi
+          {
+            echo "CHANGELOG<<CHANGELOG_EOF"
+            echo "$CHANGELOG"
+            echo "CHANGELOG_EOF"
+          } >> "$GITHUB_ENV"
+
       - name: Build Tauri app
         uses: tauri-apps/tauri-action@v0
         env:
@@ -51,8 +67,7 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: lokamusic ${{ github.ref_name }}
-          releaseBody: |
-            See the assets below to download this version of lokamusic.
-          releaseDraft: true
+          releaseBody: ${{ env.CHANGELOG }}
+          releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }} --config src-tauri/tauri.updater.conf.json
