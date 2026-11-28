@@ -27,6 +27,9 @@ function mapArgs(channel: string, args: unknown[]): Record<string, unknown> {
     case 'settings:set-playback':          return { volume: args[0], shuffle: args[1], repeat: args[2] }
     case 'settings:set-analytics':         return { enabled: args[0] }
     case 'settings:set-auto-rescan':       return { enabled: args[0] }
+    case 'settings:set-scrobble':          return { enabled: args[0] }
+    case 'settings:set-listenbrainz-token': return { token: args[0] }
+    case 'scrobble:update-playback':       return { payload: args[0] ?? null }
     case 'discord:update-presence':       return { payload: args[0] ?? null }
     case 'tray:set-now-playing':          return { payload: args[0] ?? null }
     default: return {}

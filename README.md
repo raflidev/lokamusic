@@ -58,6 +58,8 @@ lokamusic is a lightweight desktop app for playing your local music collection. 
 ### Integrations & More
 
 - **Discord Rich Presence** — Show the song you're currently playing in your Discord status in real time, complete with album artwork (fetched from iTunes). Can be toggled on or off from Settings.
+
+- **ListenBrainz scrobbling** — Send your listening history to ListenBrainz, the open-source alternative to Last.fm, using your own free user token. No app account needed. Toggle and token are managed from Settings.
 - **Auto-updater** — The app checks for updates automatically and can install them in-app — no need to manually download a new version.
 - **Dark interface** — Full dark mode with a minimal design, Geist typography, and an "Organic Precision" color palette (teal + amber).
 

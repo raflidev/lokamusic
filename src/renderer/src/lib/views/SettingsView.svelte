@@ -24,14 +24,24 @@
   let checking = $state(false)
   let checkError = $state(false)
   let downloadPercent = $state(0)
+  let scrobbleEnabled = $state(false)
+  let listenbrainzToken = $state('')
+  let togglingScrobble = $state(false)
 
   onMount(async () => {
     const [settings, version] = await Promise.all([
-      api.invoke('settings:get') as Promise<{ discordPresence: boolean; analytics: boolean }>,
+      api.invoke('settings:get') as Promise<{
+        discordPresence: boolean
+        analytics: boolean
+        scrobble: boolean
+        listenbrainzToken: string
+      }>,
       getVersion(),
     ])
     discordPresence = settings.discordPresence ?? true
     analyticsEnabled = settings.analytics ?? true
+    scrobbleEnabled = settings.scrobble ?? false
+    listenbrainzToken = settings.listenbrainzToken ?? ''
     appVersion = version
   })
 
@@ -72,6 +82,28 @@
     } finally {
       togglingAnalytics = false
     }
+  }
+
+  async function toggleScrobble() {
+    if (togglingScrobble) return
+    togglingScrobble = true
+    const next = !scrobbleEnabled
+    try {
+      await api.invoke('settings:set-scrobble', next)
+      scrobbleEnabled = next
+    } catch {
+      // Keep the previous state when persisting fails.
+    } finally {
+      togglingScrobble = false
+    }
+  }
+
+  function saveListenbrainzToken() {
+    const token = listenbrainzToken.trim()
+    if (token) {
+      listenbrainzToken = token
+    }
+    api.invoke('settings:set-listenbrainz-token', token).catch(() => {})
   }
 
   async function checkNow() {
@@ -199,6 +231,40 @@
         </button>
       {/if}
     </div>
+
+    <div class="setting-row scrobble-row" class:loading={togglingScrobble}>
+      <div class="setting-info">
+        <span class="setting-label">ListenBrainz scrobbling</span>
+        <span class="setting-desc">
+          Send your listening history to ListenBrainz, the open-source alternative to Last.fm.
+          Get a free token at
+          <a href="https://listenbrainz.org/profile/" target="_blank" rel="noreferrer">listenbrainz.org</a>.
+        </span>
+        <input
+          class="token-input"
+          type="password"
+          placeholder="Paste your ListenBrainz user token"
+          bind:value={listenbrainzToken}
+          onblur={saveListenbrainzToken}
+          onkeydown={(e) => { if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur() }}
+          spellcheck="false"
+          autocomplete="off"
+          aria-label="ListenBrainz user token"
+        />
+      </div>
+      {#if togglingScrobble}
+        <span class="spinner" aria-label="Loading…"></span>
+      {:else}
+        <button
+          class="toggle"
+          class:on={scrobbleEnabled}
+          onclick={toggleScrobble}
+          aria-label="Toggle ListenBrainz scrobbling"
+        >
+          <span class="thumb"></span>
+        </button>
+      {/if}
+    </div>
   </div>
 
   <div class="section">
@@ -290,6 +356,30 @@
   .setting-desc {
     font-size: 12px;
     color: var(--outline);
+  }
+
+  .setting-desc a {
+    color: var(--primary);
+  }
+
+  .token-input {
+    margin-top: 8px;
+    width: 100%;
+    max-width: 320px;
+    padding: 8px 12px;
+    border-radius: var(--radius);
+    background: var(--surface-container-highest);
+    color: var(--on-surface);
+    font-size: 12px;
+    font-family: inherit;
+    border: 1px solid transparent;
+  }
+
+  .token-input::placeholder { color: var(--outline); }
+
+  .token-input:focus {
+    outline: none;
+    border-color: var(--primary);
   }
 
   .toggle {

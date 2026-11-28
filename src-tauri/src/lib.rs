@@ -228,6 +228,154 @@ fn restart_watchers(app: &tauri::AppHandle, state: &WatcherState) {
     start_watchers(app, state);
 }
 
+// --- ListenBrainz scrobbling ---
+
+const LISTENBRAINZ_SUBMIT_URL: &str = "https://api.listenbrainz.org/1/submit-listens";
+
+/// Minimum playback before a scrobble is allowed: 50% of the track or 4 minutes, whichever comes first.
+fn scrobble_threshold_ms(duration_ms: u64) -> u64 {
+    if duration_ms == 0 {
+        240_000
+    } else {
+        (duration_ms / 2).min(240_000)
+    }
+}
+
+fn now_epoch_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// The track currently being played, used to decide when a scrobble is due.
+struct ActiveListen {
+    key: String,
+    title: String,
+    artist: String,
+    album: String,
+    listened_at_ms: i64,
+    duration_ms: u64,
+    elapsed_ms: u64,
+    playing: bool,
+    last_resume: Option<Instant>,
+    scrobbled: bool,
+    playing_now_sent: bool,
+}
+
+impl ActiveListen {
+    fn elapsed(&self, now: Instant) -> u64 {
+        if self.playing {
+            self.elapsed_ms
+                + self
+                    .last_resume
+                    .map(|t| now.saturating_duration_since(t).as_millis() as u64)
+                    .unwrap_or(0)
+        } else {
+            self.elapsed_ms
+        }
+    }
+
+    fn pause(&mut self, now: Instant) {
+        if self.playing {
+            self.elapsed_ms = self.elapsed(now);
+            self.playing = false;
+            self.last_resume = None;
+        }
+    }
+
+    fn resume(&mut self, now: Instant) {
+        if !self.playing {
+            self.playing = true;
+            self.last_resume = Some(now);
+        }
+    }
+}
+
+struct ScrobbleState {
+    current: Option<ActiveListen>,
+}
+
+impl ScrobbleState {
+    fn new() -> Self {
+        ScrobbleState { current: None }
+    }
+}
+
+/// Fire-and-forget submission to the ListenBrainz API. Uses the user's own token;
+/// no application API key is required by ListenBrainz.
+fn submit_listen(
+    token: String,
+    listen_type: &'static str,
+    listened_at: Option<i64>,
+    title: String,
+    artist: String,
+    album: String,
+    duration_ms: u64,
+) {
+    tauri::async_runtime::spawn(async move {
+        let mut track_metadata = serde_json::json!({
+            "artist_name": artist,
+            "track_name": title,
+            "release_name": album,
+            "additional_info": {
+                "media_player": "lokamusic",
+                "media_player_version": env!("CARGO_PKG_VERSION"),
+            },
+        });
+        if duration_ms > 0 {
+            track_metadata["additional_info"]["duration_ms"] = serde_json::json!(duration_ms);
+        }
+
+        let body = match listened_at {
+            Some(ts) => serde_json::json!({
+                "listen_type": listen_type,
+                "payload": [{ "listened_at": ts, "track_metadata": track_metadata }],
+            }),
+            None => serde_json::json!({
+                "listen_type": listen_type,
+                "payload": [{ "track_metadata": track_metadata }],
+            }),
+        };
+
+        let res = http_client()
+            .post(LISTENBRAINZ_SUBMIT_URL)
+            .header("Authorization", format!("Token {token}"))
+            .json(&body)
+            .send()
+            .await;
+
+        match res {
+            Ok(r) if r.status().is_success() => {
+                log::info!("listenbrainz: submitted {listen_type}");
+            }
+            Ok(r) => {
+                log::warn!("listenbrainz: submit failed with status {}", r.status());
+            }
+            Err(e) => {
+                log::warn!("listenbrainz: submit error: {e}");
+            }
+        }
+    });
+}
+
+/// Finalize (and possibly scrobble) the active track, then clear it.
+fn finalize_current_listen(state: &mut ScrobbleState, token: &str, now: Instant) {
+    let Some(current) = state.current.take() else { return };
+    let elapsed = current.elapsed(now);
+    if !current.scrobbled && elapsed >= scrobble_threshold_ms(current.duration_ms) {
+        submit_listen(
+            token.to_string(),
+            "single",
+            Some(current.listened_at_ms / 1000),
+            current.title,
+            current.artist,
+            current.album,
+            current.duration_ms,
+        );
+    }
+}
+
 static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 fn http_client() -> &'static reqwest::Client {
@@ -1004,6 +1152,157 @@ async fn settings_set_auto_rescan(
 }
 
 #[tauri::command]
+async fn settings_set_listenbrainz_token(
+    token: String,
+    app: tauri::AppHandle,
+    scrobble_state: tauri::State<'_, Arc<Mutex<ScrobbleState>>>,
+) -> Result<(), String> {
+    let token = token.trim().to_string();
+    let saved = token.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = store_guard();
+        let mut settings: Settings = store_get_obj(&app, "settings");
+        settings.listenbrainz_token = saved;
+        store_set(&app, "settings", &settings);
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    // A cleared token stops scrobbling immediately.
+    if token.is_empty() {
+        scrobble_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .current = None;
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+async fn settings_set_scrobble(
+    enabled: bool,
+    app: tauri::AppHandle,
+    scrobble_state: tauri::State<'_, Arc<Mutex<ScrobbleState>>>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = store_guard();
+        let mut settings: Settings = store_get_obj(&app, "settings");
+        settings.scrobble = enabled;
+        store_set(&app, "settings", &settings);
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if !enabled {
+        scrobble_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .current = None;
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+async fn scrobble_update_playback(
+    payload: Option<serde_json::Value>,
+    app: tauri::AppHandle,
+    scrobble_state: tauri::State<'_, Arc<Mutex<ScrobbleState>>>,
+) -> Result<(), String> {
+    let settings: Settings = store_get_obj(&app, "settings");
+    let token = settings.listenbrainz_token.trim().to_string();
+
+    let mut state = scrobble_state.lock().unwrap_or_else(|e| e.into_inner());
+
+    if !settings.scrobble || token.is_empty() {
+        state.current = None;
+        return Ok(());
+    }
+
+    let now = Instant::now();
+
+    let Some(payload) = payload else {
+        finalize_current_listen(&mut state, &token, now);
+        return Ok(());
+    };
+
+    let is_playing = payload["isPlaying"].as_bool().unwrap_or(false);
+    let title = payload["title"].as_str().unwrap_or("Unknown").to_string();
+    let artist = payload["artist"].as_str().unwrap_or("Unknown Artist").to_string();
+    let album = payload["album"].as_str().unwrap_or("Unknown Album").to_string();
+    let key = format!("{title}\u{1}{artist}\u{1}{album}");
+    let duration_ms = (payload["duration"].as_f64().unwrap_or(0.0) * 1000.0) as u64;
+
+    let same_track = state
+        .current
+        .as_ref()
+        .map(|c| c.key == key)
+        .unwrap_or(false);
+
+    if !same_track {
+        // A different track (or none yet): finalize the previous one, then start fresh.
+        finalize_current_listen(&mut state, &token, now);
+
+        let current_time_ms = (payload["currentTime"].as_f64().unwrap_or(0.0) * 1000.0).max(0.0) as i64;
+        let mut current = ActiveListen {
+            key,
+            title: title.clone(),
+            artist: artist.clone(),
+            album: album.clone(),
+            listened_at_ms: now_epoch_ms() - current_time_ms,
+            duration_ms,
+            elapsed_ms: current_time_ms as u64,
+            playing: is_playing,
+            last_resume: is_playing.then(Instant::now),
+            scrobbled: false,
+            playing_now_sent: false,
+        };
+        if is_playing {
+            submit_listen(token.clone(), "playing_now", None, title, artist, album, duration_ms);
+            current.playing_now_sent = true;
+        }
+        state.current = Some(current);
+        return Ok(());
+    }
+
+    // Same track: only the play state changed.
+    let current = state.current.as_mut().expect("current checked above");
+    if is_playing {
+        current.resume(now);
+        if !current.playing_now_sent {
+            submit_listen(
+                token.clone(),
+                "playing_now",
+                None,
+                title,
+                artist,
+                album,
+                current.duration_ms,
+            );
+            current.playing_now_sent = true;
+        }
+    } else {
+        current.pause(now);
+        // Scrobble at pause time when the threshold was already crossed.
+        if !current.scrobbled && current.elapsed(now) >= scrobble_threshold_ms(current.duration_ms) {
+            submit_listen(
+                token.clone(),
+                "single",
+                Some(current.listened_at_ms / 1000),
+                title,
+                artist,
+                album,
+                current.duration_ms,
+            );
+            current.scrobbled = true;
+        }
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
 async fn settings_set_discord_presence(
     enabled: bool,
     app: tauri::AppHandle,
@@ -1328,6 +1627,7 @@ pub fn run() {
             }
         }))
         .manage(Arc::new(Mutex::new(DiscordState::new())))
+        .manage(Arc::new(Mutex::new(ScrobbleState::new())))
         .manage(WatcherState::new())
         .plugin(tauri_plugin_updater::Builder::default().build())
         .plugin(tauri_plugin_process::init())
@@ -1415,6 +1715,9 @@ pub fn run() {
             settings_set_playback,
             settings_set_analytics,
             settings_set_auto_rescan,
+            settings_set_scrobble,
+            settings_set_listenbrainz_token,
+            scrobble_update_playback,
             settings_set_discord_presence,
             discord_update_presence,
             open_miniplayer,

@@ -96,6 +96,8 @@ Renderer calls via `api.invoke(channel, ...args)` (see `lib/api.ts`), which maps
 - `playlist:rename(id, name)` / `playlist:add-song(playlistId, songId)` / `playlist:remove-song(playlistId, songId)`
 - `settings:get` / `settings:set-discord-presence(enabled)`
 - `settings:set-playback(volume, shuffle, repeat)` / `settings:set-analytics(enabled)`
+- `settings:set-scrobble(enabled)` / `settings:set-listenbrainz-token(token)`
+- `scrobble:update-playback(payload)` — play-state feed for ListenBrainz scrobbling
 - `discord:update-presence(payload)`
 
 `api.ts` converts channel names (`library:add-folder`) to snake_case Tauri commands (`library_add_folder`) and maps positional args to named param objects. Tauri 2 renames Rust snake_case arguments to camelCase, so multi-word keys must be `songId`, `playlistId`, etc.
@@ -122,6 +124,9 @@ PostHog is initialized only in the main window, after loading settings. The Sett
 
 ### Discord Rich Presence
 Managed in `lib.rs` via `DiscordState` (wraps `discord-rich-presence` crate). Artwork fetched from iTunes Search API and cached per `artist::album` key. Enabled/disabled via `Settings.discord_presence` persisted in store.
+
+### ListenBrainz scrobbling
+Managed in `lib.rs` via `ScrobbleState` (the active track + playback elapsed time). No application API key: submissions are authenticated with the user's own ListenBrainz token (`Settings.listenbrainz_token`), sent to `https://api.listenbrainz.org/1/submit-listens` with `Authorization: Token <token>`. `playing_now` is submitted when a track starts; a scrobble (`single`, with `listened_at` = actual track start) is submitted once per track after the earlier of 50% of its duration or 4 minutes, at pause or track change. Gated by `Settings.scrobble` (default off). The renderer feeds it from the same `$effect` in `player.svelte.ts` that drives Discord presence.
 
 ### Persistence
 `tauri-plugin-store` persists JSON to the app data directory (`config.json`). Keys: `songs`, `folders`, `scanHistory`, `playlists`, `settings`. Store helpers in `lib.rs`: `store_get`, `store_get_obj`, `store_set`. Writes are debounced by the plugin (~100ms) and flushed on app exit; all read-modify-write sequences are serialized with `STORE_LOCK`.

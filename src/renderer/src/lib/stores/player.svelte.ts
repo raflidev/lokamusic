@@ -299,10 +299,19 @@ $effect.root(() => {
 
     if (!song) {
       api.invoke('discord:update-presence', null).catch(() => {})
+      api.invoke('scrobble:update-playback', null).catch(() => {})
       return
     }
 
     if (!playing) {
+      api.invoke('scrobble:update-playback', {
+        title: song.title,
+        artist: song.artist,
+        album: song.album,
+        isPlaying: false,
+        duration: untrack(() => duration) || song.duration,
+        currentTime: untrack(() => currentTime),
+      }).catch(() => {})
       pauseTimer = setTimeout(() => {
         api.invoke('discord:update-presence', null).catch(() => {})
         pauseTimer = null
@@ -314,6 +323,15 @@ $effect.root(() => {
     const dur = untrack(() => duration) || song.duration
 
     api.invoke('discord:update-presence', {
+      title: song.title,
+      artist: song.artist,
+      album: song.album,
+      isPlaying: true,
+      duration: dur,
+      currentTime: ct,
+    }).catch(() => {})
+
+    api.invoke('scrobble:update-playback', {
       title: song.title,
       artist: song.artist,
       album: song.album,

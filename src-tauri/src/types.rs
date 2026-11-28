@@ -67,6 +67,12 @@ pub struct Settings {
     /// Automatically rescan watched folders when audio files change on disk.
     #[serde(default = "default_true", alias = "auto_rescan")]
     pub auto_rescan: bool,
+    /// Scrobble plays to ListenBrainz.
+    #[serde(default)]
+    pub scrobble: bool,
+    /// ListenBrainz user token (used when `scrobble` is on).
+    #[serde(default)]
+    pub listenbrainz_token: String,
 }
 
 fn default_volume() -> f64 {
@@ -90,6 +96,8 @@ impl Default for Settings {
             discord_presence: true,
             analytics: true,
             auto_rescan: true,
+            scrobble: false,
+            listenbrainz_token: String::new(),
         }
     }
 }
