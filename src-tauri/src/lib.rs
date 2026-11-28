@@ -15,6 +15,7 @@ use tauri::{
     Emitter, Manager,
 };
 use tauri_plugin_store::StoreExt;
+use notify::Watcher;
 use types::*;
 
 const DISCORD_CLIENT_ID: &str = "1508866364251574342";
@@ -76,6 +77,158 @@ impl DiscordState {
             let _ = client.clear_activity();
         }
     }
+}
+
+// --- Watch-folder auto-rescan ---
+
+/// Audio extensions that trigger an auto-rescan when created/modified/removed.
+const WATCHED_AUDIO_EXTENSIONS: &[&str] =
+    &["mp3", "flac", "m4a", "wav", "ogg", "opus", "aac", "aiff"];
+/// Per-folder debounce window: coalesce bursts of fs events into one scan.
+const WATCH_DEBOUNCE_MS: u64 = 500;
+
+/// Tauri managed state holding one recursive filesystem watcher per folder id.
+/// Watchers are dropped (which stops watching) on removal, on disabling
+/// auto-rescan, and on app exit via normal Tauri state teardown.
+pub struct WatcherState {
+    watchers: Mutex<HashMap<String, notify::RecommendedWatcher>>,
+}
+
+impl WatcherState {
+    fn new() -> Self {
+        WatcherState { watchers: Mutex::new(HashMap::new()) }
+    }
+}
+
+fn auto_rescan_enabled(app: &tauri::AppHandle) -> bool {
+    store_get_obj::<Settings>(app, "settings").auto_rescan
+}
+
+fn is_audio_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| WATCHED_AUDIO_EXTENSIONS.contains(&ext.to_lowercase().as_str()))
+        .unwrap_or(false)
+}
+
+/// A change is relevant when it's a create/modify/remove of an audio file.
+fn event_is_relevant(res: &notify::Result<notify::Event>) -> bool {
+    let event = match res {
+        Ok(event) => event,
+        Err(_) => return false,
+    };
+    let kind_relevant = matches!(
+        event.kind,
+        notify::EventKind::Create(_) | notify::EventKind::Modify(_) | notify::EventKind::Remove(_)
+    );
+    if !kind_relevant {
+        return false;
+    }
+    event.paths.iter().any(|p| is_audio_path(p))
+}
+
+/// Trigger the existing scan path used by `library:scan-folder`, which emits
+/// `library:scan-progress` / `library:scan-complete` to the frontend.
+fn trigger_scan(app: &tauri::AppHandle, id: &str) {
+    let folders: Vec<WatchedFolder> = store_get(app, "folders");
+    if let Some(folder) = folders.iter().find(|f| f.id == id) {
+        let folder_path = folder.path.clone();
+        let id = id.to_string();
+        let app_clone = app.clone();
+        tauri::async_runtime::spawn(async move {
+            run_scan(&app_clone, id, folder_path).await;
+        });
+    }
+}
+
+/// Background loop: wait for a relevant event, then coalesce further events
+/// until `WATCH_DEBOUNCE_MS` of silence before triggering one rescan.
+fn watch_debounce_loop(
+    rx: std::sync::mpsc::Receiver<notify::Result<notify::Event>>,
+    app: tauri::AppHandle,
+    folder_id: String,
+) {
+    let debounce = Duration::from_millis(WATCH_DEBOUNCE_MS);
+    while let Ok(first) = rx.recv() {
+        if !event_is_relevant(&first) {
+            continue;
+        }
+        let mut deadline = Instant::now() + debounce;
+        let mut disconnected = false;
+        loop {
+            let timeout = deadline.saturating_duration_since(Instant::now());
+            match rx.recv_timeout(timeout) {
+                Ok(res) => {
+                    if event_is_relevant(&res) {
+                        deadline = Instant::now() + debounce;
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    disconnected = true;
+                    break;
+                }
+            }
+        }
+        trigger_scan(&app, &folder_id);
+        if disconnected {
+            break;
+        }
+    }
+}
+
+/// Start a recursive watcher for a single folder, replacing any existing one.
+fn start_watcher(app: &tauri::AppHandle, state: &WatcherState, folder: &WatchedFolder) {
+    stop_watcher(state, &folder.id);
+
+    let watch_path = std::path::Path::new(&folder.path);
+    let (tx, rx) = std::sync::mpsc::channel::<notify::Result<notify::Event>>();
+    let mut watcher = match notify::recommended_watcher(move |res| {
+        let _ = tx.send(res);
+    }) {
+        Ok(watcher) => watcher,
+        Err(e) => {
+            log::warn!("failed to create watcher for {}: {e}", folder.path);
+            return;
+        }
+    };
+    if let Err(e) = watcher.watch(watch_path, notify::RecursiveMode::Recursive) {
+        log::warn!("failed to watch {}: {e}", folder.path);
+        return;
+    }
+
+    let app = app.clone();
+    let folder_id = folder.id.clone();
+    std::thread::spawn(move || watch_debounce_loop(rx, app, folder_id));
+
+    let mut watchers = state.watchers.lock().unwrap_or_else(|e| e.into_inner());
+    watchers.insert(folder.id.clone(), watcher);
+}
+
+/// Stop and drop the watcher for `folder_id`, if any.
+fn stop_watcher(state: &WatcherState, folder_id: &str) {
+    let mut watchers = state.watchers.lock().unwrap_or_else(|e| e.into_inner());
+    watchers.remove(folder_id);
+}
+
+/// Drop every watcher.
+fn clear_watchers(state: &WatcherState) {
+    let mut watchers = state.watchers.lock().unwrap_or_else(|e| e.into_inner());
+    watchers.clear();
+}
+
+/// Start recursive watchers for all currently watched folders.
+fn start_watchers(app: &tauri::AppHandle, state: &WatcherState) {
+    let folders: Vec<WatchedFolder> = store_get(app, "folders");
+    for folder in &folders {
+        start_watcher(app, state, folder);
+    }
+}
+
+/// Rebuild watchers from the current folder list.
+fn restart_watchers(app: &tauri::AppHandle, state: &WatcherState) {
+    clear_watchers(state);
+    start_watchers(app, state);
 }
 
 static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -334,17 +487,23 @@ async fn library_add_folder(path: String, app: tauri::AppHandle) -> Result<Optio
 
     allow_asset_directory(&app, &path, true);
 
-    let app_clone = app.clone();
     let folder_id = folder.id.clone();
-    tauri::async_runtime::spawn(async move {
-        run_scan(&app_clone, folder_id, path).await;
-    });
+    trigger_scan(&app, &folder_id);
+
+    // If auto-rescan is on, watch the newly added folder for changes.
+    if auto_rescan_enabled(&app) {
+        let watchers = app.state::<WatcherState>();
+        start_watcher(&app, watchers.inner(), &folder);
+    }
 
     Ok(Some(folder))
 }
 
 #[tauri::command]
 async fn library_remove_folder(id: String, app: tauri::AppHandle) -> Result<(), String> {
+    // Stop watching a folder once it's removed from settings.
+    stop_watcher(app.state::<WatcherState>().inner(), &id);
+
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = store_guard();
         let folders: Vec<WatchedFolder> = store_get(&app, "folders");
@@ -374,14 +533,7 @@ async fn library_remove_folder(id: String, app: tauri::AppHandle) -> Result<(), 
 
 #[tauri::command]
 async fn library_scan_folder(id: String, app: tauri::AppHandle) -> Result<(), String> {
-    let folders: Vec<WatchedFolder> = store_get(&app, "folders");
-    if let Some(folder) = folders.iter().find(|f| f.id == id) {
-        let folder_path = folder.path.clone();
-        let app_clone = app.clone();
-        tauri::async_runtime::spawn(async move {
-            run_scan(&app_clone, id, folder_path).await;
-        });
-    }
+    trigger_scan(&app, &id);
     Ok(())
 }
 
@@ -833,6 +985,28 @@ async fn settings_set_analytics(enabled: bool, app: tauri::AppHandle) -> Result<
 }
 
 #[tauri::command]
+async fn settings_set_auto_rescan(
+    enabled: bool,
+    app: tauri::AppHandle,
+    watchers: tauri::State<'_, WatcherState>,
+) -> Result<(), String> {
+    {
+        let _guard = store_guard();
+        let mut settings: Settings = store_get_obj(&app, "settings");
+        settings.auto_rescan = enabled;
+        store_set(&app, "settings", &settings);
+    }
+
+    if enabled {
+        restart_watchers(&app, watchers.inner());
+    } else {
+        clear_watchers(watchers.inner());
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
 async fn settings_set_discord_presence(
     enabled: bool,
     app: tauri::AppHandle,
@@ -1157,6 +1331,7 @@ pub fn run() {
             }
         }))
         .manage(Arc::new(Mutex::new(DiscordState::new())))
+        .manage(WatcherState::new())
         .plugin(tauri_plugin_updater::Builder::default().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_log::Builder::default().level(log::LevelFilter::Info).build())
@@ -1166,6 +1341,12 @@ pub fn run() {
             ensure_store_defaults(app.handle());
             migrate_library(app.handle());
             allow_stored_media(app.handle());
+
+            // Start recursive watchers for watched folders when auto-rescan is on.
+            if auto_rescan_enabled(app.handle()) {
+                let watchers = app.state::<WatcherState>();
+                start_watchers(app.handle(), watchers.inner());
+            }
 
             let now_playing_item = IconMenuItem::with_id(app, "now-playing", "Not Playing", false, None, None::<&str>)?;
             let separator1 = PredefinedMenuItem::separator(app)?;
@@ -1236,6 +1417,7 @@ pub fn run() {
             settings_get,
             settings_set_playback,
             settings_set_analytics,
+            settings_set_auto_rescan,
             settings_set_discord_presence,
             discord_update_presence,
             open_miniplayer,

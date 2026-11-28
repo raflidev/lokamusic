@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import Icon from '../components/Icon.svelte'
   import FolderArt from '../components/FolderArt.svelte'
   import { library } from '../stores/library.svelte'
@@ -8,6 +9,20 @@
   import { focusOnMount } from '../actions'
 
   let folderToRemove = $state<WatchedFolder | null>(null)
+  let autoScan = $state(true)
+  let togglingAutoScan = $state(false)
+
+  onMount(async () => {
+    try {
+      const settings = (await api.invoke('settings:get')) as {
+        autoRescan?: boolean
+        auto_rescan?: boolean
+      }
+      autoScan = settings.autoRescan ?? settings.auto_rescan ?? true
+    } catch {
+      autoScan = true
+    }
+  })
 
   function formatBytes(b: number): string {
     if (!b) return '0 B'
@@ -40,6 +55,20 @@
     await api.invoke('library:scan-folder', id)
   }
 
+  async function toggleAutoScan() {
+    if (togglingAutoScan) return
+    togglingAutoScan = true
+    const next = !autoScan
+    try {
+      await api.invoke('settings:set-auto-rescan', next)
+      autoScan = next
+    } catch {
+      // Keep the previous state when persisting fails.
+    } finally {
+      togglingAutoScan = false
+    }
+  }
+
   async function confirmRemove() {
     if (!folderToRemove) return
     const id = folderToRemove.id
@@ -53,6 +82,22 @@
   <div class="topbar">
     <h1 class="page-title">Folder - File Manager</h1>
     <div class="topbar-right">
+      <div class="auto-scan">
+        <span class="auto-scan-label">Auto-scan folders</span>
+        {#if togglingAutoScan}
+          <span class="spinner" aria-label="Saving…"></span>
+        {:else}
+          <button
+            class="toggle"
+            class:on={autoScan}
+            onclick={toggleAutoScan}
+            aria-label="Toggle auto-scan folders"
+            aria-pressed={autoScan}
+          >
+            <span class="thumb"></span>
+          </button>
+        {/if}
+      </div>
     </div>
   </div>
 
@@ -207,6 +252,61 @@
     display: flex;
     align-items: center;
     gap: 8px;
+  }
+
+  .auto-scan {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .auto-scan-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--on-surface-variant);
+    white-space: nowrap;
+  }
+
+  .toggle {
+    position: relative;
+    width: 44px;
+    height: 24px;
+    border-radius: 999px;
+    background: var(--surface-container-highest);
+    transition: background 0.2s;
+    flex-shrink: 0;
+  }
+
+  .toggle.on { background: var(--primary); }
+
+  .thumb {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--outline);
+    transition: transform 0.2s, background 0.2s;
+  }
+
+  .toggle.on .thumb {
+    transform: translateX(20px);
+    background: var(--on-primary);
+  }
+
+  .spinner {
+    flex-shrink: 0;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 2px solid var(--outline);
+    border-top-color: var(--primary);
+    animation: spin 0.7s linear infinite;
+  }
+
+  @keyframes spin {
+    to { transform: rotate(360deg); }
   }
 
 .content {
