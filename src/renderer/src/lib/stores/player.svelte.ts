@@ -17,9 +17,11 @@ let shuffle = $state(false)
 let repeat = $state<'none' | 'one' | 'all'>('none')
 let originalQueue = $state<Song[]>([])
 let error = $state<string | null>(null)
+let sleepRemaining = $state<number>(0)
 
 let audio: HTMLAudioElement | null = null
 let persistTimer: ReturnType<typeof setTimeout> | null = null
+let sleepInterval: ReturnType<typeof setInterval> | null = null
 
 function shuffleArray<T>(items: T[]): T[] {
   const result = [...items]
@@ -32,6 +34,13 @@ function shuffleArray<T>(items: T[]): T[] {
 
 function playbackError(song: Song | null) {
   error = song ? `Unable to play “${song.title}”.` : 'Unable to play this file.'
+}
+
+function clearSleepInterval() {
+  if (sleepInterval !== null) {
+    clearInterval(sleepInterval)
+    sleepInterval = null
+  }
 }
 
 function persistPlayback() {
@@ -76,6 +85,7 @@ export const player = {
   get shuffle() { return shuffle },
   get repeat() { return repeat },
   get error() { return error },
+  get sleepRemaining() { return sleepRemaining },
 
   playSong(song: Song, songList?: Song[]) {
     if (songList) {
@@ -192,6 +202,42 @@ export const player = {
   toggleRepeat() {
     repeat = repeat === 'none' ? 'all' : repeat === 'all' ? 'one' : 'none'
     persistPlayback()
+  },
+
+  /**
+   * Sleep timer: pause playback after `minutes`.
+   *
+   * Simple, predictable semantics:
+   * - `setSleepTimer(minutes)` with a positive, finite number (re)starts a
+   *   1-second countdown; `sleepRemaining` starts at `minutes * 60` seconds
+   *   and is decremented once per second. Any new call replaces any previous
+   *   timer (the existing interval is always cleared first, so nothing is
+   *   leaked or started twice).
+   * - `setSleepTimer(null)` cancels: clears the interval and resets
+   *   `sleepRemaining` to 0. (Non-positive / non-finite values also cancel.)
+   * - The countdown is independent of play/pause state: it keeps ticking
+   *   whether or not audio is currently playing, and is not persisted.
+   * - When the countdown reaches 0 the interval is cleared, `sleepRemaining`
+   *   is reset to 0, and playback is paused via the store's existing pause
+   *   mechanism (a no-op if already paused).
+   */
+  setSleepTimer(minutes: number | null) {
+    clearSleepInterval()
+    if (minutes === null || !Number.isFinite(minutes) || minutes <= 0) {
+      sleepRemaining = 0
+      return
+    }
+    sleepRemaining = minutes * 60
+    sleepInterval = setInterval(() => {
+      sleepRemaining -= 1
+      if (sleepRemaining <= 0) {
+        clearSleepInterval()
+        sleepRemaining = 0
+        // The store has no separate public `pause()`; `togglePlay()` pauses
+        // via `getAudio().pause()`. Pause directly so we never toggle back on.
+        getAudio().pause()
+      }
+    }, 1000)
   },
 
   /** Applies the persisted playback settings at startup. */
