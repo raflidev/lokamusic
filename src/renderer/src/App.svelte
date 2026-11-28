@@ -42,6 +42,11 @@
   }
 
   let pendingUpdate = $state<Update | null>(null)
+
+  async function checkForUpdate() {
+    const update = await check()
+    pendingUpdate = update ?? null
+  }
   let prevVolume = $state(0.8)
   let unlistenMpCmd: UnlistenFn | null = null
   let unlistenMpReq: UnlistenFn | null = null
@@ -254,7 +259,7 @@
       emitMiniProgress()
     })
 
-    check().then(update => { pendingUpdate = update ?? null }).catch(() => {})
+    checkForUpdate().catch(() => {})
   })
 
   onDestroy(() => {
@@ -289,7 +294,7 @@
       {:else if ui.currentView === 'playlist'}
         <PlaylistView />
       {:else if ui.currentView === 'settings'}
-        <SettingsView update={pendingUpdate} />
+        <SettingsView update={pendingUpdate} onCheck={checkForUpdate} />
       {/if}
     </main>
     {#if ui.showQueue}

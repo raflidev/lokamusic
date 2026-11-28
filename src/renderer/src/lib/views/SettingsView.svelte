@@ -7,7 +7,13 @@
   import { api } from '../api'
   import { initAnalytics } from '../analytics'
 
-  let { update = null }: { update: Update | null } = $props()
+  let {
+    update = null,
+    onCheck = null,
+  }: {
+    update: Update | null
+    onCheck: (() => Promise<void>) | null
+  } = $props()
 
   let discordPresence = $state(true)
   let analyticsEnabled = $state(true)
@@ -15,6 +21,8 @@
   let togglingAnalytics = $state(false)
   let appVersion = $state('')
   let installing = $state(false)
+  let checking = $state(false)
+  let checkError = $state(false)
 
   onMount(async () => {
     const [settings, version] = await Promise.all([
@@ -65,6 +73,19 @@
     }
   }
 
+  async function checkNow() {
+    if (checking || installing) return
+    checkError = false
+    checking = true
+    try {
+      await onCheck?.()
+    } catch {
+      checkError = true
+    } finally {
+      checking = false
+    }
+  }
+
   async function installUpdate() {
     if (!update || installing) return
     installing = true
@@ -85,27 +106,35 @@
   <div class="section">
     <p class="section-title">Updates</p>
 
-    <div class="setting-row" class:loading={installing}>
+    <div class="setting-row" class:loading={installing || checking}>
       <div class="setting-info">
         {#if installing}
           <span class="setting-label">Downloading update…</span>
           <span class="setting-desc">The app will restart automatically when finished</span>
+        {:else if checking}
+          <span class="setting-label">Checking for updates…</span>
+          <span class="setting-desc">Current version: v{appVersion}</span>
         {:else if update}
           <span class="setting-label">Update available: <strong>v{update.version}</strong></span>
           <span class="setting-desc">Current version: v{appVersion}</span>
+        {:else if checkError}
+          <span class="setting-label">Couldn't check for updates</span>
+          <span class="setting-desc">Make sure you're online, then try again</span>
         {:else}
           <span class="setting-label">lokamusic is up to date</span>
           <span class="setting-desc">{appVersion ? `v${appVersion}` : ''}</span>
         {/if}
       </div>
-      {#if installing}
-        <span class="spinner" aria-label="Installing…"></span>
+      {#if installing || checking}
+        <span class="spinner" aria-label="Working…"></span>
       {:else if update}
         <button class="install-btn" onclick={installUpdate}>
           Install
         </button>
       {:else}
-        <span class="up-to-date-icon">✓</span>
+        <button class="check-btn" onclick={checkNow}>
+          {checkError ? 'Try again' : 'Check for updates'}
+        </button>
       {/if}
     </div>
   </div>
@@ -297,15 +326,16 @@
 
   .install-btn:hover { opacity: 0.85; }
 
-  .up-to-date-icon {
+  .check-btn {
     flex-shrink: 0;
-    width: 24px;
-    height: 24px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--primary);
-    font-size: 16px;
-    font-weight: 600;
+    padding: 7px 16px;
+    border-radius: var(--radius-lg);
+    background: var(--surface-container-highest);
+    color: var(--on-surface);
+    font-size: 13px;
+    font-weight: 500;
+    transition: opacity 0.15s;
   }
+
+  .check-btn:hover { opacity: 0.85; }
 </style>
