@@ -42,10 +42,19 @@
   }
 
   let pendingUpdate = $state<Update | null>(null)
+  let checking = false
+  let updateCheckInterval: ReturnType<typeof setInterval> | null = null
 
   async function checkForUpdate() {
-    const update = await check()
-    pendingUpdate = update ?? null
+    if (checking) return
+    checking = true
+    try {
+      const update = await check()
+      pendingUpdate = update ?? null
+      ui.updateAvailable = update !== null
+    } finally {
+      checking = false
+    }
   }
   let prevVolume = $state(0.8)
   let unlistenMpCmd: UnlistenFn | null = null
@@ -260,6 +269,11 @@
     })
 
     checkForUpdate().catch(() => {})
+
+    // Re-check for updates every 6 hours; guard against overlapping checks.
+    updateCheckInterval = setInterval(() => {
+      checkForUpdate().catch(() => {})
+    }, 6 * 60 * 60 * 1000)
   })
 
   onDestroy(() => {
@@ -268,6 +282,7 @@
     api.off('library:songs-updated', onSongsUpdated as (...args: unknown[]) => void)
     unlistenMpCmd?.()
     unlistenMpReq?.()
+    if (updateCheckInterval !== null) clearInterval(updateCheckInterval)
   })
 </script>
 

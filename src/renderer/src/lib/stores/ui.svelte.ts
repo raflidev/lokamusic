@@ -30,6 +30,7 @@ let pendingArtistName = $state<string | null>(null)
 let pendingAlbumKey = $state<string | null>(null)
 let showQueue = $state(false)
 let selectedSubFolderPath = $state<string | null>(null)
+let updateAvailable = $state(false)
 let pinnedFolders = $state<{ path: string; name: string }[]>(loadPinnedFolders())
 
 export const ui = {
@@ -42,6 +43,8 @@ export const ui = {
   get pendingAlbumKey() { return pendingAlbumKey },
   get showQueue() { return showQueue },
   get selectedSubFolderPath() { return selectedSubFolderPath },
+  get updateAvailable() { return updateAvailable },
+  set updateAvailable(value: boolean) { updateAvailable = value },
   get pinnedFolders() { return pinnedFolders },
 
   navigate(view: View) {
