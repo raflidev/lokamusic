@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
   import { relaunch } from '@tauri-apps/plugin-process'
   import { getVersion } from '@tauri-apps/api/app'
-  import type { Update } from '@tauri-apps/plugin-updater'
+  import type { DownloadEvent, Update } from '@tauri-apps/plugin-updater'
   import { player } from '../stores/player.svelte'
   import { api } from '../api'
   import { initAnalytics } from '../analytics'
@@ -23,6 +23,7 @@
   let installing = $state(false)
   let checking = $state(false)
   let checkError = $state(false)
+  let downloadPercent = $state(0)
 
   onMount(async () => {
     const [settings, version] = await Promise.all([
@@ -89,8 +90,34 @@
   async function installUpdate() {
     if (!update || installing) return
     installing = true
+    downloadPercent = 0
+
+    let received = 0
+    let totalBytes: number | undefined = undefined
+
+    // Track downloaded bytes; `contentLength` may be unknown on some servers,
+    // in which case progress stays unchanged until the download finishes.
+    function onChunk(chunkLength: number, contentLength?: number) {
+      received += chunkLength
+      if (contentLength && contentLength > 0) {
+        downloadPercent = Math.round((received / contentLength) * 100)
+      }
+    }
+
     try {
-      await update.downloadAndInstall()
+      // Two-step pattern: download with progress, then install.
+      // NOTE: @tauri-apps/plugin-updater v2.10.1 delivers progress as
+      // `DownloadEvent`s and `install()` takes no arguments; `onChunk` adapts it.
+      await update.download((event: DownloadEvent) => {
+        if (event.event === 'Started') {
+          received = 0
+          totalBytes = event.data.contentLength
+          downloadPercent = 0
+        } else if (event.event === 'Progress') {
+          onChunk(event.data.chunkLength, totalBytes)
+        }
+      })
+      await update.install()
       await relaunch()
     } catch {
       installing = false
@@ -111,6 +138,16 @@
         {#if installing}
           <span class="setting-label">Downloading update…</span>
           <span class="setting-desc">The app will restart automatically when finished</span>
+          <div
+            class="progress-track"
+            role="progressbar"
+            aria-label="Download progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={downloadPercent}
+          >
+            <div class="progress-fill" style="width: {downloadPercent}%"></div>
+          </div>
         {:else if checking}
           <span class="setting-label">Checking for updates…</span>
           <span class="setting-desc">Current version: v{appVersion}</span>
@@ -125,8 +162,10 @@
           <span class="setting-desc">{appVersion ? `v${appVersion}` : ''}</span>
         {/if}
       </div>
-      {#if installing || checking}
+      {#if checking}
         <span class="spinner" aria-label="Working…"></span>
+      {:else if installing}
+        <span class="setting-desc" aria-live="polite">{downloadPercent}%</span>
       {:else if update}
         <button class="install-btn" onclick={installUpdate}>
           Install
@@ -311,6 +350,24 @@
 
   @keyframes spin {
     to { transform: rotate(360deg); }
+  }
+
+  .progress-track {
+    margin-top: 8px;
+    width: 100%;
+    max-width: 240px;
+    height: 4px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-container-highest);
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: inherit;
+    background: var(--primary);
+    transition: width 0.15s ease;
   }
 
   .install-btn {

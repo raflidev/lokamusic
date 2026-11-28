@@ -140,6 +140,9 @@
     >
       <Icon name="settings" size={14} />
       <span>Settings</span>
+      {#if ui.updateAvailable}
+        <span class="update-dot" aria-label="Update available"></span>
+      {/if}
     </button>
     <button class="star-btn" onclick={() => window.open('https://github.com/raflidev/lokamusic', '_blank')}>
       <Icon name="github" size={14} />
@@ -310,6 +313,7 @@
   }
 
   .star-btn {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 7px;
@@ -329,5 +333,16 @@
   .star-btn.active {
     background: var(--primary-container);
     color: var(--on-primary-container);
+  }
+
+  .update-dot {
+    position: absolute;
+    top: 6px;
+    right: 10px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--primary);
+    pointer-events: none;
   }
 </style>
