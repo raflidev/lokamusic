@@ -64,6 +64,9 @@ pub struct Settings {
     pub discord_presence: bool,
     #[serde(default = "default_true")]
     pub analytics: bool,
+    /// Automatically rescan watched folders when audio files change on disk.
+    #[serde(default = "default_true", alias = "auto_rescan")]
+    pub auto_rescan: bool,
 }
 
 fn default_volume() -> f64 {
@@ -86,6 +89,7 @@ impl Default for Settings {
             repeat: "none".to_string(),
             discord_presence: true,
             analytics: true,
+            auto_rescan: true,
         }
     }
 }
