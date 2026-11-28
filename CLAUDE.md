@@ -13,6 +13,11 @@ npm run check            # type-check Svelte files (renderer only)
 npm run version:sync     # sync package.json version to Cargo.toml + tauri.conf.json
 ```
 
+## Releases
+
+- Bump `package.json`, run `npm run version:sync`, update the `lokamusic` entry in `src-tauri/Cargo.lock`, commit `chore: release vX.Y.Z`, tag `vX.Y.Z` and push the tag. CI builds installers + signed updater artifacts and creates the GitHub release.
+- Public releases must use plain semver (`1.0.7`), never prerelease suffixes like `1.0.6-1`: the in-app updater only offers versions strictly greater than the current one, and semver treats `1.0.6-1` as lower than `1.0.6`. Prerelease suffixes are only for internal test builds.
+
 ## Stack
 
 **Tauri 2** + Svelte 5 + TypeScript, built with Vite 5 + `@sveltejs/vite-plugin-svelte@4`. Rust backend via `src-tauri/`.

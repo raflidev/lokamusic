@@ -104,6 +104,7 @@ npm run version:sync     # sync package.json version to Cargo.toml + tauri.conf.
 - Pinned folders are stored in renderer `localStorage` only (not in the Tauri store).
 - Album art is never persisted in `config.json`; it is read on demand from each audio file.
 - Release builds enable updater artifacts via `src-tauri/tauri.updater.conf.json`, which requires `TAURI_SIGNING_PRIVATE_KEY` (set in CI). Local `npm run build` skips updater artifacts.
+- Public releases must use plain semver (e.g. `1.0.7`): the in-app updater only offers versions strictly greater than the current one, and semver treats `1.0.6-1` as lower than `1.0.6`. Prerelease suffixes are only for internal test builds.
 - The asset protocol scope starts empty; only watched folders and imported files are granted access at runtime.
 - Anonymous analytics (PostHog) can be turned off in Settings → Privacy. No listening history or personal data is sent.
 - Discord artwork is cached per `artist::album` key in Rust state to avoid redundant iTunes API calls.
