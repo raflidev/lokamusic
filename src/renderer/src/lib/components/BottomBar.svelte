@@ -37,7 +37,47 @@
       ? library.songs.find(s => s.id === player.currentSong!.id)?.liked ?? false
       : false
   )
+
+  // Sleep timer menu
+  let sleepMenuOpen = $state(false)
+  let sleepWrapEl = $state<HTMLDivElement | null>(null)
+
+  const sleepOptions: { label: string; minutes: number | null }[] = [
+    { label: 'Off', minutes: null },
+    { label: '15 min', minutes: 15 },
+    { label: '30 min', minutes: 30 },
+    { label: '45 min', minutes: 45 },
+    { label: '60 min', minutes: 60 },
+  ]
+
+  function formatSleep(seconds: number): string {
+    const m = Math.floor(seconds / 60)
+    const s = Math.floor(seconds % 60)
+    return `${m}:${s.toString().padStart(2, '0')}`
+  }
+
+  function toggleSleepMenu(e: MouseEvent) {
+    e.stopPropagation()
+    sleepMenuOpen = !sleepMenuOpen
+  }
+
+  function selectSleep(minutes: number | null) {
+    player.setSleepTimer(minutes)
+    sleepMenuOpen = false
+  }
+
+  function onWindowClick(e: MouseEvent) {
+    if (sleepMenuOpen && sleepWrapEl && !sleepWrapEl.contains(e.target as Node)) {
+      sleepMenuOpen = false
+    }
+  }
+
+  function onWindowKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && sleepMenuOpen) sleepMenuOpen = false
+  }
 </script>
+
+<svelte:window onclick={onWindowClick} onkeydown={onWindowKeydown} />
 
 <div class="bottom-bar">
   <div class="inner">
@@ -93,6 +133,35 @@
         >
           <Icon name={player.repeat === 'one' ? 'repeat-one' : 'repeat'} size={15} />
         </button>
+        <div class="sleep-wrap" bind:this={sleepWrapEl}>
+          <button
+            class="ctrl-btn"
+            class:active={player.sleepRemaining > 0}
+            onclick={toggleSleepMenu}
+            title={player.sleepRemaining > 0 ? `Sleep timer · ${formatSleep(player.sleepRemaining)} left` : 'Sleep timer'}
+            aria-label="Sleep timer"
+            aria-haspopup="menu"
+            aria-expanded={sleepMenuOpen}
+          >
+            <Icon name="moon" size={15} />
+          </button>
+          {#if player.sleepRemaining > 0}
+            <span class="sleep-remaining" aria-live="polite">{formatSleep(player.sleepRemaining)}</span>
+          {/if}
+          {#if sleepMenuOpen}
+            <div class="sleep-menu" role="menu" aria-label="Sleep timer">
+              {#each sleepOptions as opt (opt.label)}
+                <button
+                  class="sleep-menu-item"
+                  role="menuitem"
+                  onclick={(e) => { e.stopPropagation(); selectSleep(opt.minutes); }}
+                >
+                  {opt.label}
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
       </div>
 
       <div class="progress-row">
@@ -255,6 +324,49 @@
   .ctrl-btn:hover { color: var(--on-surface); }
   .ctrl-btn.active { color: var(--secondary); }
   .ctrl-btn:disabled { opacity: 0.4; cursor: default; pointer-events: none; }
+
+  /* Sleep timer */
+  .sleep-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .sleep-remaining {
+    font-size: 11px;
+    color: var(--secondary);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .sleep-menu {
+    position: absolute;
+    bottom: calc(100% + 8px);
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    min-width: 120px;
+    padding: 4px;
+    background: var(--surface-container-high);
+    border: 1px solid var(--outline-variant);
+    border-radius: var(--radius-md);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  }
+
+  .sleep-menu-item {
+    text-align: left;
+    font-size: 12px;
+    color: var(--on-surface-variant);
+    padding: 6px 10px;
+    border-radius: var(--radius);
+    transition: background 0.12s, color 0.12s;
+    white-space: nowrap;
+  }
+
+  .sleep-menu-item:hover { background: var(--surface-container-highest); color: var(--on-surface); }
 
   .play-btn {
     width: 36px;
