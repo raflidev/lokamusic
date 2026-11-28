@@ -11,7 +11,7 @@ use lofty::tag::ItemKey;
 use walkdir::WalkDir;
 use crate::types::Song;
 
-const AUDIO_EXTENSIONS: &[&str] = &["mp3", "flac", "wav", "ogg", "m4a", "aac", "wma", "opus"];
+pub(crate) const AUDIO_EXTENSIONS: &[&str] = &["mp3", "flac", "wav", "ogg", "m4a", "aac", "wma", "opus"];
 const MAX_ART_BYTES: usize = 5 * 1024 * 1024;
 const MAX_ART_DIMENSION: u32 = 512;
 

@@ -81,9 +81,6 @@ impl DiscordState {
 
 // --- Watch-folder auto-rescan ---
 
-/// Audio extensions that trigger an auto-rescan when created/modified/removed.
-const WATCHED_AUDIO_EXTENSIONS: &[&str] =
-    &["mp3", "flac", "m4a", "wav", "ogg", "opus", "aac", "aiff"];
 /// Per-folder debounce window: coalesce bursts of fs events into one scan.
 const WATCH_DEBOUNCE_MS: u64 = 500;
 
@@ -107,7 +104,7 @@ fn auto_rescan_enabled(app: &tauri::AppHandle) -> bool {
 fn is_audio_path(path: &std::path::Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
-        .map(|ext| WATCHED_AUDIO_EXTENSIONS.contains(&ext.to_lowercase().as_str()))
+        .map(|ext| scanner::AUDIO_EXTENSIONS.contains(&ext.to_lowercase().as_str()))
         .unwrap_or(false)
 }
 
